@@ -12,6 +12,8 @@ sample_images/
 
 models/*smoke*.pth
 models/*first_attempt*.pth
+models/base_gpt.pt
+!models/rl_gpt.pt
 
 .env
 .env.*

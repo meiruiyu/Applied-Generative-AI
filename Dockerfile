@@ -16,7 +16,7 @@ COPY helper_lib /code/helper_lib
 COPY cnn_api.py /code/cnn_api.py
 COPY models /code/models
 
-RUN uv sync --frozen
+RUN test -s /code/models/rl_gpt.pt && uv sync --frozen
 
 EXPOSE 80
 

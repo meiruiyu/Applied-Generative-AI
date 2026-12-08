@@ -441,4 +441,69 @@ sampling.
 
 The existing CNN, GAN, and text generation functionality
 has been preserved.
+
+## Assignment 5: RL GPT Text Generation
+
+`POST /generate_with_rl` serves the RL checkpoint at `models/rl_gpt.pt`
+through the same `app.main:app` that Docker starts. All existing endpoints
+remain available.
+
+`app/rl_model.py` implements the exact GPT architecture from
+`Assignment5_RL.ipynb`: learned token and position embeddings, one causal
+Transformer block with 8 attention heads, post-residual LayerNorm,
+a ReLU feed-forward network, dropout 0.1, and a linear vocabulary head.
+The checkpoint config supplies the context length (30), vocabulary size
+(10,000), embedding dimension (256), and feed-forward dimension (512).
+
+FastAPI loads the checkpoint's `model_state`, `config`, and `vocab` once
+per server process during startup, on CPU in evaluation mode. A missing
+or incompatible checkpoint causes startup to fail. Inference requires
+neither Jupyter nor the notebook, training corpus, or base checkpoint.
+The existing locked dependencies already include PyTorch and FastAPI;
+no additional packages are required.
+
+### Build, run, and test
+
+With Docker Desktop running, execute from the repository root:
+
+```bash
+docker build -t sps-genai-a5 .
+docker run --rm -d --name assignment5-rl -p 8000:80 sps-genai-a5
+docker logs -f assignment5-rl
+```
+
+After the logs show `Application startup complete`, press Ctrl+C to leave
+the log viewer; the container continues running. Send a real HTTP request:
+
+```bash
+curl --fail-with-body -X POST http://127.0.0.1:8000/generate_with_rl \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"he opened the door"}'
+```
+
+The Dockerfile copies `models/`, checks that `models/rl_gpt.pt` is nonempty,
+and includes it in the image. `.dockerignore` explicitly retains this
+checkpoint and excludes the base checkpoint. No model volume is needed.
+
+The JSON response contains:
+
+- `generated_text`: exactly eight newly sampled words, excluding the prompt.
+- `starts_with_the`: whether the first new word is exactly `the`.
+- `ends_with_said`: whether the eighth new word is exactly `said`.
+- `format_reward`: one point for each condition, from 0 to 2.
+
+Every word is sampled autoregressively from the model at temperature 1.0,
+with no top-k filtering. Only PAD and UNK are masked out. The API never
+inserts or replaces words to satisfy the format, so the reward can vary.
+Only the eight new words are scored. Prompts are lowercased and split on
+whitespace, unknown input words use UNK, and context is cropped to the
+last 30 tokens at each step, matching notebook evaluation. Empty or
+whitespace-only prompts return HTTP 422.
+
+API documentation: http://127.0.0.1:8000/docs
+
+Stop the container when finished:
+
+```bash
+docker stop assignment5-rl
 ```

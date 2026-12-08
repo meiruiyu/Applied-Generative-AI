@@ -1,11 +1,25 @@
-from fastapi import FastAPI, HTTPException
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
 import spacy
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from app.bigram_model import BigramModel
+from app.rl_model import RLTextGenerator
 
 from cnn_api import router as cnn_router
 
-app = FastAPI()
+RL_CHECKPOINT = Path(__file__).resolve().parent.parent / "models" / "rl_gpt.pt"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.rl_generator = RLTextGenerator.from_checkpoint(RL_CHECKPOINT)
+    yield
+    del app.state.rl_generator
+
+
+app = FastAPI(lifespan=lifespan)
 app.include_router(cnn_router)
 
 nlp = spacy.load("en_core_web_lg")
@@ -24,6 +38,37 @@ bigram_model = BigramModel(corpus)
 class TextGenerationRequest(BaseModel):
     start_word: str
     length: int
+
+
+class RLGenerationRequest(BaseModel):
+    prompt: str = Field(min_length=1)
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, value: str) -> str:
+        if not value.split():
+            raise ValueError("Prompt must contain at least one word.")
+        return value
+
+
+class RLGenerationResponse(BaseModel):
+    generated_text: str
+    starts_with_the: bool
+    ends_with_said: bool
+    format_reward: int = Field(ge=0, le=2)
+
+
+@app.post("/generate_with_rl", response_model=RLGenerationResponse)
+def generate_with_rl(payload: RLGenerationRequest, request: Request):
+    words = request.app.state.rl_generator.generate(payload.prompt)
+    first_ok = words[0] == "the"
+    last_ok = words[-1] == "said"
+    return RLGenerationResponse(
+        generated_text=" ".join(words),
+        starts_with_the=first_ok,
+        ends_with_said=last_ok,
+        format_reward=int(first_ok) + int(last_ok),
+    )
 
 
 @app.get("/")
@@ -56,11 +101,9 @@ def get_embedding(word: str):
 # Assignment 3: MNIST GAN image generation
 from functools import lru_cache
 from io import BytesIO
-from pathlib import Path
 
 import torch
 from fastapi.responses import Response
-from pydantic import Field
 from torchvision.utils import save_image
 
 from helper_lib.model import Generator
